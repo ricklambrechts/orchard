@@ -9189,7 +9189,7 @@
     },
     "/databases/{id}/replication": {
       "get": {
-        "description": "Auth: authenticated",
+        "description": "Auth: authenticated (scope: read)",
         "operationId": "databases_replication_get",
         "parameters": [
           {
@@ -9207,7 +9207,57 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": {},
-                  "properties": {},
+                  "properties": {
+                    "affinity": {
+                      "properties": {
+                        "enablePodAntiAffinity": {
+                          "type": "boolean"
+                        },
+                        "podAntiAffinityType": {
+                          "type": "string"
+                        },
+                        "topologyKey": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "enablePodAntiAffinity",
+                        "podAntiAffinityType",
+                        "topologyKey"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "instances": {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    "mode": {
+                      "enum": [
+                        "async",
+                        "preferred",
+                        "required"
+                      ],
+                      "type": "string"
+                    },
+                    "syncStandbys": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "instances",
+                    "syncStandbys",
+                    "affinity"
+                  ],
                   "type": "object"
                 }
               }
@@ -9223,13 +9273,13 @@
             "cookieAuth": []
           }
         ],
-        "summary": "GET /databases/:id/replication",
+        "summary": "Get the replication mode and pod anti-affinity settings",
         "tags": [
           "databases"
         ]
       },
       "patch": {
-        "description": "Auth: authenticated",
+        "description": "Auth: authenticated (scope: deploy)",
         "operationId": "databases_replication_update",
         "parameters": [
           {
@@ -9245,8 +9295,27 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": {},
-                "properties": {},
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "async",
+                      "preferred",
+                      "required"
+                    ],
+                    "type": "string"
+                  },
+                  "podAntiAffinityType": {
+                    "description": "Pod anti-affinity between database instances. Omit to keep the current setting.",
+                    "enum": [
+                      "preferred",
+                      "required"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mode"
+                ],
                 "type": "object"
               }
             }
@@ -9258,7 +9327,57 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": {},
-                  "properties": {},
+                  "properties": {
+                    "affinity": {
+                      "properties": {
+                        "enablePodAntiAffinity": {
+                          "type": "boolean"
+                        },
+                        "podAntiAffinityType": {
+                          "type": "string"
+                        },
+                        "topologyKey": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "enablePodAntiAffinity",
+                        "podAntiAffinityType",
+                        "topologyKey"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "instances": {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    "mode": {
+                      "enum": [
+                        "async",
+                        "preferred",
+                        "required"
+                      ],
+                      "type": "string"
+                    },
+                    "syncStandbys": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "instances",
+                    "syncStandbys",
+                    "affinity"
+                  ],
                   "type": "object"
                 }
               }
@@ -9274,7 +9393,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "PATCH /databases/:id/replication",
+        "summary": "Set the replication mode and optionally configure pod anti-affinity",
         "tags": [
           "databases"
         ]
@@ -9298,8 +9417,10 @@
           "content": {
             "application/json": {
               "schema": {
+                "description": "Omitting a field or passing null resets it to the default.",
                 "properties": {
                   "cpuRequestMilli": {
+                    "description": "CPU limit per instance in millicores. With limits on, Orchard derives the CPU request from this value.",
                     "exclusiveMinimum": 0,
                     "type": [
                       "integer",
@@ -9307,6 +9428,7 @@
                     ]
                   },
                   "memoryRequestBytes": {
+                    "description": "Memory request and limit per instance in bytes.",
                     "exclusiveMinimum": 0,
                     "type": [
                       "integer",
@@ -9605,7 +9727,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Update CPU and memory requests for a database",
+        "summary": "Update the CPU and memory limits for each database instance",
         "tags": [
           "databases"
         ]
@@ -9972,7 +10094,7 @@
                       "additionalProperties": {
                         "type": "string"
                       },
-                      "description": "Only parameters the user has explicitly set. A parameter absent here is sized automatically from the memory limit.",
+                      "description": "Only parameters the user has explicitly set. Other parameters use their defaults.",
                       "type": "object"
                     },
                     "sharedPreloadLibraries": {
@@ -10040,7 +10162,7 @@
                     "additionalProperties": {
                       "type": "string"
                     },
-                    "description": "Values are applied as given and never clamped. Omit a key (or send it empty) to hand it back to automatic sizing.",
+                    "description": "Replaces all overrides. Omit a key or send an empty string to reset it. Use whole milliseconds for timeouts, including lock_timeout. Unknown keys and invalid values are rejected.",
                     "type": "object"
                   }
                 },
@@ -62499,6 +62621,7 @@
               "schema": {
                 "properties": {
                   "cpuRequestMilli": {
+                    "description": "CPU limit per instance in millicores. With limits on, Orchard derives the CPU request from this value.",
                     "exclusiveMinimum": 0,
                     "type": [
                       "integer",
@@ -62506,6 +62629,7 @@
                     ]
                   },
                   "memoryRequestBytes": {
+                    "description": "Memory request and limit per instance in bytes.",
                     "exclusiveMinimum": 0,
                     "type": [
                       "integer",

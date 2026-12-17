@@ -57,6 +57,24 @@ orchard db replication get <dbId>
 </TabItem>
 </Tabs>
 
+## Run instances on different nodes
+
+Pod anti-affinity controls whether instances of the same database can share a node. Orchard uses the `kubernetes.io/hostname` label to identify nodes.
+
+To require a different node for each instance, send the following body to `PATCH /apiv1/databases/:id/replication`. Set `mode` to the replication mode you want to use:
+
+```json
+{ "mode": "required", "podAntiAffinityType": "required" }
+```
+
+Set `podAntiAffinityType` to `preferred` to use different nodes when possible. Leave it out to keep the current setting.
+
+With MCP, pass the same values and `databaseId` to `set_database_replication`. To check the settings, read `affinity` in the response from `get_database_replication`.
+
+:::caution
+Changing pod anti-affinity can restart instances. With `required`, an instance stays **Pending** if no separate node meets its storage and scheduling requirements.
+:::
+
 ## Remove a standby
 
 :::caution

@@ -39,7 +39,12 @@ import {
 import { DatabaseCheckpointsService } from '../src/projects/database-checkpoints.service';
 import { migrationRegression } from '../src/projects/database-plugin-migration.service';
 import { drillDue } from '../src/projects/database-drills.service';
-import { forkDecision, targetFromRequest } from '../src/projects/database-recovery.service';
+import { DatabaseRecoveryController } from '../src/projects/database-recovery.controller';
+import {
+  DatabaseRecoveryService,
+  forkDecision,
+  targetFromRequest
+} from '../src/projects/database-recovery.service';
 
 type Psql = { stdout: string; stderr: string; success: boolean };
 
@@ -521,6 +526,100 @@ test('replication modes and extra users map onto CNPG and refuse reserved names'
   assert.equal(roles.length, 2);
   assert.equal(m.managedUserRoles(roles).length, 1);
   assert.equal(m.roleAccess(m.managedRole('w', 'write', 's')), 'write');
+});
+
+function replicationHarness(cluster: unknown = { spec: {} }) {
+  const database = { id: 'd1', mode: 'cnpg', namespace: 'ns', clusterName: 'pg-app', replicas: 3 };
+  const patches: any[] = [];
+  const audits: any[] = [];
+  const service = Object.create(DatabaseRecoveryService.prototype);
+  service.access = {
+    assertDatabaseEditor: async () => ({ user: { id: 'u1' }, database }),
+    assertDatabaseView: async () => ({ database })
+  };
+  service.prisma = { database: { findUnique: async () => database } };
+  service.k8sCnpg = {
+    readCluster: async () => cluster,
+    patchCluster: async (_ns: string, _name: string, patch: any) => patches.push(patch.spec)
+  };
+  service.audit = { log: async ({ metadata }: any) => audits.push(metadata) };
+  const controller = new DatabaseRecoveryController(service);
+  const req = { user: { sub: 'clerk' } };
+  const save = (body: any) => controller.setReplication('d1', body, req);
+  const read = () => controller.replication('d1', req);
+  return { database, service, patches, audits, save, read };
+}
+
+test('changing only the replication mode preserves existing pod anti-affinity', async () => {
+  const affinity = {
+    enablePodAntiAffinity: false,
+    podAntiAffinityType: 'required',
+    topologyKey: 'topology.kubernetes.io/zone'
+  };
+  const h = replicationHarness({
+    spec: { affinity },
+    status: { synchronousReplicas: ['pg-app-2'] }
+  });
+  const result = await h.save({ mode: 'async' });
+  assert.deepEqual(h.patches, [{ postgresql: { synchronous: null } }]);
+  assert.deepEqual(h.audits, [{ mode: 'async' }]);
+  assert.deepEqual(result.affinity, affinity);
+  assert.deepEqual(result.syncStandbys, ['pg-app-2']);
+});
+
+for (const podAntiAffinityType of ['preferred', 'required']) {
+  test(`${podAntiAffinityType} pod anti-affinity works with required replication`, async () => {
+    const postgresql = { synchronous: { method: 'any', number: 1, dataDurability: 'required' } };
+    const affinity = {
+      enablePodAntiAffinity: true,
+      podAntiAffinityType,
+      topologyKey: 'kubernetes.io/hostname'
+    };
+    const h = replicationHarness({
+      spec: { postgresql, affinity: { ...affinity, tolerations: [{ key: 'database' }] } }
+    });
+    const result = await h.save({ mode: 'required', podAntiAffinityType });
+    assert.deepEqual(h.patches, [{ postgresql, affinity }]);
+    assert.deepEqual(h.audits, [{ mode: 'required', podAntiAffinityType }]);
+    assert.equal(result.mode, 'required');
+    assert.deepEqual(result.affinity, affinity);
+  });
+}
+
+test('replication uses CNPG defaults only when the cluster exists', async () => {
+  const h = replicationHarness();
+  assert.deepEqual((await h.read()).affinity, {
+    enablePodAntiAffinity: true,
+    podAntiAffinityType: 'preferred',
+    topologyKey: 'kubernetes.io/hostname'
+  });
+  assert.equal((await replicationHarness(null).read()).affinity, null);
+  h.service.k8sCnpg.readCluster = async () => {
+    throw new Error('read failed');
+  };
+  await assert.rejects(h.read(), /read failed/);
+});
+
+test('invalid replication settings never reach CNPG or the audit log', async () => {
+  const h = replicationHarness();
+  await assert.rejects(h.save({ podAntiAffinityType: 'required' }), /mode must be/);
+  for (const podAntiAffinityType of [null, 'disabled', 'REQUIRED', false]) {
+    await assert.rejects(h.save({ mode: 'required', podAntiAffinityType }), /podAntiAffinityType/);
+  }
+  h.database.replicas = 1;
+  await assert.rejects(h.save({ mode: 'required', podAntiAffinityType: 'required' }), /at least 2/);
+  assert.deepEqual(h.patches, []);
+  assert.deepEqual(h.audits, []);
+});
+
+test('replication checks access before validating pod anti-affinity', async () => {
+  const h = replicationHarness();
+  h.service.access.assertDatabaseEditor = async () => {
+    throw new Error('denied');
+  };
+  await assert.rejects(h.save({ mode: 'required', podAntiAffinityType: 'invalid' }), /denied/);
+  assert.deepEqual(h.patches, []);
+  assert.deepEqual(h.audits, []);
 });
 
 test('postgres advisories parse from the official page and match the running minor', async () => {

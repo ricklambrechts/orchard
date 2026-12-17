@@ -116,13 +116,15 @@ Pass environmentId to put the database in that environment, which gives it that 
           .int()
           .positive()
           .optional()
-          .describe('CPU request in millicores (e.g. 500 = 0.5 CPU).'),
+          .describe(
+            'CPU limit per instance in millicores (e.g. 500 = 0.5 CPU). With limits on, Orchard derives the CPU request from this value.'
+          ),
         memoryRequestBytes: z
           .number()
           .int()
           .positive()
           .optional()
-          .describe('Memory request in bytes (e.g. 536870912 = 512Mi).'),
+          .describe('Memory request and limit per instance in bytes (e.g. 536870912 = 512Mi).'),
         replicas: z
           .number()
           .int()
@@ -231,9 +233,9 @@ This is the only tool that returns the password, and every call is recorded in t
   server.registerTool(
     'update_database_resources',
     {
-      description: `Update CPU and memory requests for an existing database. The database pod will restart briefly to apply the new resources.
-The API enforces project, organization, and per-member resource quotas. If the new values exceed your remaining allowance the call returns an error and nothing changes.
-Pass null for either field to clear it and fall back to the default.`,
+      description: `Update the CPU and memory limits for each database instance. With resource limits off, Orchard saves the values without restarting the database.
+With limits on, Orchard derives the CPU request from the limit and checks project, organization, and per-member quotas before restarting the database. If the values exceed your allowance, nothing changes.
+Omitting a field or passing null resets it to the default.`,
       inputSchema: {
         databaseId: z.guid().describe('The database UUID'),
         cpuRequestMilli: z
@@ -242,14 +244,14 @@ Pass null for either field to clear it and fall back to the default.`,
           .positive()
           .nullable()
           .optional()
-          .describe('New CPU request in millicores, or null to clear.'),
+          .describe('New CPU limit in millicores, or null to clear.'),
         memoryRequestBytes: z
           .number()
           .int()
           .positive()
           .nullable()
           .optional()
-          .describe('New memory request in bytes, or null to clear.')
+          .describe('New memory request and limit in bytes, or null to clear.')
       }
     },
     async ({ databaseId, cpuRequestMilli, memoryRequestBytes }) => {
@@ -477,7 +479,7 @@ IMPORTANT: if the disk filled because WAL archiving is failing, expansion only b
     {
       description: `Read the configured Postgres parameters for a database (max_connections, shared_buffers, work_mem, statement_timeout, synchronous_commit, etc.).
 
-\`parameters\` contains ONLY what the user has explicitly set. A key that is absent is sized automatically from the database's memory limit, so an absent shared_buffers is not "unset", it is managed. \`advisories\` lists settings that were accepted but look dangerous at the current memory limit; check it when diagnosing an OOMKilled database.`,
+\`parameters\` contains ONLY what the user has explicitly set. Other parameters use their defaults. For example, Orchard sizes shared_buffers from the memory limit. \`advisories\` lists settings that were accepted but look dangerous at the current memory limit; check it when diagnosing an OOMKilled database.`,
       inputSchema: {
         databaseId: z.guid().describe('The database UUID')
       }
@@ -492,9 +494,9 @@ IMPORTANT: if the disk filled because WAL archiving is failing, expansion only b
     'update_database_settings',
     {
       description: `Update Postgres parameters on a database. Some parameters (max_connections, shared_buffers) require a brief database restart to take effect. The API applies them and rolls the pod automatically.
-Pass values as strings (e.g. "256MB", "200", "off"). Use get_database_settings first to see current values and supported keys.
+Pass values as strings (e.g. "256MB", "200", "off"). Use whole milliseconds for timeouts, including lock_timeout (e.g. "15000" for 15 seconds). Orchard rejects unknown keys and invalid values.
 
-The map REPLACES the set of user-set parameters, so omitting a key hands it back to automatic sizing rather than leaving it alone. Send the full map you want.
+The map REPLACES all overrides. Use get_database_settings first and include every value you want to keep. Omit a key or send an empty string to reset it.
 
 Values are applied exactly as given and are never clamped, but a dangerous one comes back in \`advisories\`. In particular, do not set shared_buffers anywhere near the memory limit: Postgres reserves it up front, and a base backup then has nowhere to run and OOMKills the database. Leaving shared_buffers out is usually the right answer.`,
       inputSchema: {
@@ -502,14 +504,14 @@ Values are applied exactly as given and are never clamped, but a dangerous one c
         parameters: z
           .record(z.string(), z.string())
           .describe(
-            'Parameter map, e.g. { "max_connections": "200", "work_mem": "16MB", "log_min_duration_statement": "1000" }'
+            'Parameter map, e.g. { "max_connections": "200", "work_mem": "16MB", "lock_timeout": "5000" }'
           ),
         backupCompression: z
           .enum(['gzip', 'none'])
           .nullable()
           .optional()
           .describe(
-            'Compression for the base backup. Omit or null to pick it from the memory limit, which is almost always what you want: gzip on a small database can OOMKill it mid-backup.'
+            'Compression for the base backup. Omit to keep the current choice, or pass null to select it from the memory limit. gzip on a small database can OOMKill it mid-backup.'
           )
       }
     },

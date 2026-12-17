@@ -185,6 +185,23 @@ const extensionSchema = z
   })
   .passthrough();
 
+const replicationModeSchema = z.enum(['async', 'preferred', 'required']);
+
+const replicationResponseSchema = z
+  .object({
+    mode: replicationModeSchema,
+    instances: z.number().int().positive(),
+    syncStandbys: z.array(z.string()).nullable(),
+    affinity: z
+      .object({
+        enablePodAntiAffinity: z.boolean(),
+        podAntiAffinityType: z.string(),
+        topologyKey: z.string()
+      })
+      .nullable()
+  })
+  .passthrough();
+
 const createDatabaseRequest = z.object({
   name: z.string(),
   storageSize: z
@@ -196,8 +213,20 @@ const createDatabaseRequest = z.object({
     .string()
     .optional()
     .describe('Optional postgres:// URL to migrate data from on first boot.'),
-  cpuRequestMilli: z.number().int().positive().nullish(),
-  memoryRequestBytes: z.number().int().positive().nullish(),
+  cpuRequestMilli: z
+    .number()
+    .int()
+    .positive()
+    .nullish()
+    .describe(
+      'CPU limit per instance in millicores. With limits on, Orchard derives the CPU request from this value.'
+    ),
+  memoryRequestBytes: z
+    .number()
+    .int()
+    .positive()
+    .nullish()
+    .describe('Memory request and limit per instance in bytes.'),
   templateInstanceId: z.string().optional()
 });
 
@@ -237,12 +266,11 @@ export const attachments: Record<`${string} /${string}`, RouteAttachment> = {
     response: provisioningSchema
   },
   'PATCH /databases/:id/resources': {
-    summary: 'Update CPU and memory requests for a database',
+    summary: 'Update the CPU and memory limits for each database instance',
     scope: 'deploy',
-    request: z.object({
-      cpuRequestMilli: z.number().int().positive().nullish(),
-      memoryRequestBytes: z.number().int().positive().nullish()
-    }),
+    request: createDatabaseRequest
+      .pick({ cpuRequestMilli: true, memoryRequestBytes: true })
+      .describe('Omitting a field or passing null resets it to the default.'),
     response: databaseSchema
   },
   'PATCH /databases/:id/storage': {
@@ -331,6 +359,23 @@ export const attachments: Record<`${string} /${string}`, RouteAttachment> = {
     }),
     response: z.object({ success: z.boolean(), output: z.string() }).passthrough()
   },
+  'GET /databases/:id/replication': {
+    summary: 'Get the replication mode and pod anti-affinity settings',
+    scope: 'read',
+    response: replicationResponseSchema
+  },
+  'PATCH /databases/:id/replication': {
+    summary: 'Set the replication mode and optionally configure pod anti-affinity',
+    scope: 'deploy',
+    request: z.object({
+      mode: replicationModeSchema,
+      podAntiAffinityType: z
+        .enum(['preferred', 'required'])
+        .optional()
+        .describe('Pod anti-affinity between database instances. Omit to keep the current setting.')
+    }),
+    response: replicationResponseSchema
+  },
   'GET /databases/:id/settings': {
     summary: 'Get configured Postgres parameters and shared_preload_libraries',
     scope: 'read',
@@ -339,7 +384,7 @@ export const attachments: Record<`${string} /${string}`, RouteAttachment> = {
         parameters: z
           .record(z.string(), z.string())
           .describe(
-            'Only parameters the user has explicitly set. A parameter absent here is sized automatically from the memory limit.'
+            'Only parameters the user has explicitly set. Other parameters use their defaults.'
           ),
         sharedPreloadLibraries: z.array(z.string()),
         backupCompression: z
@@ -358,7 +403,7 @@ export const attachments: Record<`${string} /${string}`, RouteAttachment> = {
       parameters: z
         .record(z.string(), z.string())
         .describe(
-          'Values are applied as given and never clamped. Omit a key (or send it empty) to hand it back to automatic sizing.'
+          'Replaces all overrides. Omit a key or send an empty string to reset it. Use whole milliseconds for timeouts, including lock_timeout. Unknown keys and invalid values are rejected.'
         ),
       backupCompression: z
         .enum(['gzip', 'none'])
